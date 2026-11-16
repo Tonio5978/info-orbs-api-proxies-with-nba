@@ -16,9 +16,10 @@ Pour chaque compétition de `config/competitions.json` (clé `{cle}`) :
 | `GET /soccer/scores` | Tous les matchs de la journée ESPN en cours, toutes compétitions configurées (terminés, en direct, à venir) |
 | `GET /soccer/upcoming` | Les matchs du lendemain |
 | `GET /soccer/lastMatches` | Les matchs de la veille (résultats de la journée précédente) |
-| `GET /soccer/health` | État du cache par compétition et des deux journées |
+| `GET /soccer/health` | État du cache par compétition et des trois journées (veille, jour, lendemain) |
 
-Clés livrées (les mêmes que l'API d'origine, plus `bundesliga`, `ligaPortugal` et `saudiProLeague`) :
+Clés livrées (les mêmes que l'API d'origine, plus `bundesliga`, `ligaPortugal`, `saudiProLeague`, les coupes
+nationales et les compétitions de sélections) :
 
 | Clé | Code ESPN | Pays |
 |---|---|---|
@@ -40,6 +41,11 @@ Clés livrées (les mêmes que l'API d'origine, plus `bundesliga`, `ligaPortugal
 | `copaDelRey` | `esp.copa_del_rey` | spain (coupe, sans classement) |
 | `faCup` | `eng.fa` | england (coupe, sans classement) |
 | `leagueCup` | `eng.league_cup` | england (Carabao Cup, sans classement) |
+| `nationsLeague` | `uefa.nations` | — (sélections) |
+| `euroQualifying` | `uefa.euroq` | — (sélections) |
+| `euro` | `uefa.euro` | — (sélections) |
+| `wcQualifyingUefa` | `fifa.worldq.uefa` | — (sélections, qualifications Coupe du monde zone Europe) |
+| `worldCup` | `fifa.world` | — (sélections) |
 
 Exemples :
 ```bash
@@ -49,6 +55,23 @@ curl -s http://localhost/soccer/health | jq
 ```
 
 Les routes sont sensibles à la casse (`/soccer/serieAUpcomingMatches`, pas `serieaUpcomingMatches`).
+
+Toutes les compétitions configurées apparaissent aussi dans `/soccer/scores`, `/soccer/lastMatches` et
+`/soccer/upcoming` (filtre `?competition=<cle>`).
+
+### Compétitions de sélections nationales
+
+`nationsLeague`, `euroQualifying`, `euro`, `wcQualifyingUefa` et `worldCup` fonctionnent comme les autres
+compétitions (matchs, équipes, classement par groupes, présence dans `/scores`, `/lastMatches`, `/upcoming`).
+- ESPN garde le même code d'une édition à l'autre : rien à changer quand une nouvelle campagne commence.
+- Entre deux éditions, `/…UpcomingMatches` renvoie `{"events": []}` et `/…Standings` montre les groupes de la
+  dernière édition connue d'ESPN (situation au 16/11/2026 : seule la Nations League 2026-27 a des matchs ;
+  qualifications de l'Euro et Euro encore en édition 2024, qualifications zone Europe et Coupe du monde en 2026).
+- Les qualifications de la Coupe du monde sont séparées par confédération chez ESPN ; seule la zone Europe est
+  configurée. Autres zones disponibles, à ajouter dans `competitions.json` si besoin : `fifa.worldq.conmebol`,
+  `fifa.worldq.concacaf`, `fifa.worldq.afc`, `fifa.worldq.caf`, `fifa.worldq.ofc`.
+- Les équipes sont des sélections : `country` vaut `null` (compétition sans pays) et elles n'ont que l'alias
+  automatique sans accents ; on peut compléter `config/aliases.json` (alias et `country`) par identifiant ESPN.
 
 ## Format
 
@@ -152,14 +175,15 @@ curl -s "http://localhost/soccer/eplStandings?team=arsenal"
   (`SOCCER_PROXY_STANDINGS_REFRESH_MINUTES`), toutes les 10 min quand un match de la compétition est en cours
   (`SOCCER_PROXY_STANDINGS_LIVE_REFRESH_MINUTES`) : le passage à 10 min se fait dès le coup d'envoi, et une mise à jour
   a lieu dans les 10 min qui suivent la fin du dernier match en cours, sans attendre les 120 min.
-- Ordre d'ESPN (par `rank`). `zone` : zone de qualification ou de relégation avec sa couleur ESPN (`null` sinon).
+- Équipes triées par `rank` (ESPN ne trie pas les groupes des compétitions de sélections). `zone` : zone de qualification ou de relégation avec sa couleur ESPN (`null` sinon).
 - `color` : couleur de l'équipe, reprise de `/…Teams` (le classement ESPN n'en a pas).
 - `groups` : un groupe pour un championnat, la phase de ligue pour les coupes européennes, **aucun pour la Coupe de
   France** (coupe à élimination directe, ESPN ne publie pas de classement).
 
 ## Configuration
 
-**`config/competitions.json`** — une entrée par compétition (une clé = deux routes) :
+**`config/competitions.json`** — une entrée par compétition (une clé = les routes `…UpcomingMatches`, `…Teams` et
+`…Standings`) :
 ```json
 {"key": "ligue1", "espnCode": "fra.1", "name": "Ligue 1", "country": "france"}
 ```
@@ -174,8 +198,8 @@ ESPN pour un classement qui n'existe pas (dans `/soccer/health`, `standingsReady
 ```
 `name` sert seulement à la lecture du fichier. `country` (optionnel) force le pays de l'équipe. Le fichier livré
 reprend les alias publiés par l'API d'origine (Ligue 1, Ligue 2, Premier League, LaLiga, Serie A) ; les autres
-équipes (Bundesliga, Liga Portugal, Saudi Pro League, coupes européennes) n'ont que l'alias automatique sans
-accents, à compléter si besoin.
+équipes (Bundesliga, Liga Portugal, Saudi Pro League, coupes, sélections nationales) n'ont que l'alias
+automatique sans accents, à compléter si besoin.
 
 Le dossier `config/` est monté en lecture seule dans le conteneur (`docker-compose.yml`) : après modification,
 `docker compose restart proxy` suffit (pas de reconstruction).

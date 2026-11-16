@@ -326,6 +326,8 @@ def build_standings_payload(data: dict, competition_key: str, team_colors: Dict[
                 # Qualification / relegation zone, e.g. {"description": "Champions League", "color": "#81D6AC"}
                 "zone": {"description": note.get("description"), "color": note.get("color")} if note else None,
             })
+        # ESPN sorts league tables, but not the groups of national-team competitions (Nations League, Euro...)
+        rows.sort(key=lambda r: (r["rank"] is None, r["rank"] or 0))
         groups.append({"name": (child.get("name") or "").strip(), "teams": rows})
     season = data.get("season") or {}
     return {"competition": competition_key, "name": data.get("name"), "season": season.get("displayName") or season.get("year"),

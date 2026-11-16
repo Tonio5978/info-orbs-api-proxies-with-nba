@@ -16,5 +16,10 @@
   {"key": "dfbPokal", "espnCode": "ger.dfb_pokal", "name": "DFB-Pokal", "country": "germany", "standings": false},
   {"key": "copaDelRey", "espnCode": "esp.copa_del_rey", "name": "Copa del Rey", "country": "spain", "standings": false},
   {"key": "faCup", "espnCode": "eng.fa", "name": "FA Cup", "country": "england", "standings": false},
-  {"key": "leagueCup", "espnCode": "eng.league_cup", "name": "Carabao Cup", "country": "england", "standings": false}
+  {"key": "leagueCup", "espnCode": "eng.league_cup", "name": "Carabao Cup", "country": "england", "standings": false},
+  {"key": "nationsLeague", "espnCode": "uefa.nations", "name": "UEFA Nations League", "country": null},
+  {"key": "euroQualifying", "espnCode": "uefa.euroq", "name": "UEFA Euro Qualifying", "country": null},
+  {"key": "euro", "espnCode": "uefa.euro", "name": "UEFA Euro", "country": null},
+  {"key": "wcQualifyingUefa", "espnCode": "fifa.worldq.uefa", "name": "FIFA World Cup Qualifying - UEFA", "country": null},
+  {"key": "worldCup", "espnCode": "fifa.world", "name": "FIFA World Cup", "country": null}
 ]

@@ -11,7 +11,11 @@ This repository contains API proxies for the [InfoOrbs project](https://github.c
   Example: `http://localhost/nfldata/proxy`
 
 - **NBA Basketball Data Proxy URL:**  
-  Example: `http://localhost/nbadata/proxy`
+  Example: `http://localhost/nbadata/proxy?teamName=LAL` — see [README-NBA.md](README-NBA.md)
+
+  - `/nbadata/scores` (today's games: live clock, last play, top scorers of finished games), `/nbadata/upcoming`
+    (tomorrow's games), `/nbadata/standings` (conference standings)
+  - Refreshed in the background: every 10 s during games, 30 min otherwise
 
 - **Time Zone option 1 - ZoneInfo Timezone Proxy URL:**  
   Example: `http://localhost/zoneinfo/proxy`
@@ -53,6 +57,14 @@ This repository contains API proxies for the [InfoOrbs project](https://github.c
 - **Soccer Proxy (ESPN football, Node-RED/AWTRIX):**
   Example: `http://localhost/soccer/ligue1UpcomingMatches` — see [README-SOCCER.md](README-SOCCER.md)
 
+  - Per competition: `/soccer/{key}UpcomingMatches` (J-1 to J+14), `/soccer/{key}Teams`, `/soccer/{key}Standings`
+  - All competitions: `/soccer/scores` (today, with goals and cards), `/soccer/lastMatches` (yesterday),
+    `/soccer/upcoming` (tomorrow)
+  - Competitions in `config/competitions.json`: French, English, Spanish, Italian, German, Portuguese and Saudi
+    leagues, national cups, UEFA club competitions, Nations League, Euro and its qualifiers, World Cup and its
+    UEFA qualifiers
+  - Team logos at `/soccer/logo/<team id>.png` once downloaded (see below)
+
 ## Installation
 
 **Note:** Consider aliasing `docker-compose` to `dc` for convenience:
@@ -89,6 +101,13 @@ Preloads top 50 timezones (covers 95% of world population):
 
 ```bash
 dc exec -u app proxy python -m scripts.preload_timezones
+```
+
+### Download Team Logos (Optional)
+
+```bash
+bash scripts/download_nba_logos.sh                                  # NBA logos into nba_logos/
+dc exec proxy python scripts/download_soccer_logos.py               # Soccer logos into soccer_logos/
 ```
 
 ### Common Commands

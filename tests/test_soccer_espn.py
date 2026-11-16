@@ -227,6 +227,18 @@ class StandingsTest(unittest.TestCase):
         cup = espn.build_standings_payload(load("standings_fra.coupe_de_france.json"), "coupeDeFrance", {})
         self.assertEqual(cup["groups"], [])
 
+    def test_groups_sorted_by_rank(self):
+        raw = load("standings_uefa.nations.json")
+        first = raw["children"][0]["standings"]["entries"]
+        espn_ranks = [next(s["value"] for s in e["stats"] if s["name"] == "rank") for e in first]
+        self.assertNotEqual(espn_ranks, sorted(espn_ranks))  # ESPN doesn't sort group tables
+        payload = espn.build_standings_payload(raw, "nationsLeague", {})
+        self.assertEqual(len(payload["groups"]), 14)
+        for group in payload["groups"]:
+            ranks = [t["rank"] for t in group["teams"]]
+            self.assertEqual(ranks, sorted(ranks), group["name"])
+        self.assertEqual(payload["groups"][0]["teams"][0]["rank"], 1)
+
     def test_team_filter(self):
         rows = espn.build_standings_payload(load("standings_fra.1.json"), "ligue1", self.colors, team="psg",
                                             aliases_config=self.aliases)["groups"][0]["teams"]

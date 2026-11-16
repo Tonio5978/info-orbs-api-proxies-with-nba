@@ -16,6 +16,15 @@ dc up -d --build
 `dc restart proxy` -- Restart just one service  
 `dc exec proxy bash` -- Enter container shell
 
+## Logos
+
+```bash
+bash scripts/download_nba_logos.sh                                          # NBA (run on the host)
+dc exec proxy python scripts/download_soccer_logos.py                       # Soccer, all configured competitions
+dc exec proxy python scripts/download_soccer_logos.py --competitions nationsLeague,worldCup   # Only some
+```
+Soccer logos are saved in `soccer_logos/<ESPN team id>.png` and served at `/soccer/logo/<id>.png`.
+
 ## TimeZone Proxy Commands
 
 ### Preload top 50 timezones

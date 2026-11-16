@@ -81,7 +81,7 @@ a background scheduler (`src/soccer_scheduler.py`, started via `create_app(backg
 payloads, and routes only serve them (with `ETag`/304, `Cache-Control: public, max-age=10`, CORS `*`; 503 until
 the first load).
 
-- Competitions come from `config/competitions.json` (`key`, `espnCode`, `country`); each key gets
+- Competitions come from `config/competitions.json` (`key`, `espnCode`, `country`; 23 entries: domestic leagues and cups, UEFA club competitions, and national-team competitions `uefa.nations`, `uefa.euroq`, `uefa.euro`, `fifa.worldq.uefa`, `fifa.world` with `country: null`); each key gets
   `/{key}UpcomingMatches` and `/{key}Teams`. Team aliases/country overrides: `config/aliases.json`, keyed by ESPN team id.
 - ESPN rejects `dates=YYYYMMDD-YYYYMMDD` ranges (HTTP 400): the J-1..J+14 window is fetched per month
   (`dates=YYYYMM`, widened by a day for US month boundaries) and filtered locally, every 60 min
@@ -91,7 +91,7 @@ the first load).
 - Projection in `src/soccer_espn.py` (pure functions) must keep ESPN field names/nesting exactly; no
   `competitionKey` in matches; `period` only once a match has started; colors without `#`.
 - `/scores`, `/lastMatches` and `/upcoming` (ESPN `soccer/all/scoreboard`, current ESPN day, the previous one and the next one, `limit=1000`; ESPN's soccer day rolls over during the night, so last night's results move to `/lastMatches`; both side days reload as soon as the ESPN day changes): configured competitions only unless `?all=true` (league recognised by the `l:<id>` part of the event uid), `?competition=`, `?team=`, `?tz=` (default Europe/Paris, 24 h). Games in the `/nbadata/scores` style (team `displayName` and colors for every status, `statusName` = ESPN status name; matches that never kicked off — ESPN `post` + not completed + no period, e.g. STATUS_POSTPONED — are `pre`) plus `goals` and `cards` from ESPN details (own goals credited to the benefiting team, shoot-out kicks excluded). Filtering runs per request on the cached raw events.
-- `/{key}Standings`: ESPN `apis/v2/sports/soccer/{code}/standings` per competition (120 min, 10 min while it has a live match; brought forward at kickoff and right after the last live match ends), in ESPN order, with `zone` from the entry note and team colors from the competition's `/teams` data; knockout cups (Coupe de France) have no `groups`. Competitions with `"standings": false` in `competitions.json` (the national cups) get no `/{key}Standings` route and no standings job.
+- `/{key}Standings`: ESPN `apis/v2/sports/soccer/{code}/standings` per competition (120 min, 10 min while it has a live match; brought forward at kickoff and right after the last live match ends), sorted by rank (ESPN doesn't sort national-team group tables), with `zone` from the entry note and team colors from the competition's `/teams` data; knockout cups (Coupe de France) have no `groups`. Competitions with `"standings": false` in `competitions.json` (the national cups) get no `/{key}Standings` route and no standings job.
 - Team logos: `scripts/download_soccer_logos.py` saves `soccer_logos/<ESPN team id>.png` (+ `index.json`), served by nginx at `/soccer/logo/`; images are git-ignored.
 - Tests: `python -m unittest discover -s tests -t .` (fixtures in `tests/fixtures/soccer/`, real ESPN responses).
 
