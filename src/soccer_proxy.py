@@ -7,6 +7,7 @@ For each competition of config/competitions.json:
   GET /scores                all matches of the current ESPN day (configured competitions, ?all=true for every one)
   GET /upcoming              matches of the next day
   GET /lastMatches           matches of the previous day
+  GET /team?team=psg         summary of a tracked team (config/teams.json) across its competitions
 Data comes from a background scheduler (soccer_scheduler.py): requests only read memory.
 """
 import json
@@ -48,7 +49,15 @@ def load_settings() -> Settings:
         upcoming_seconds=env_int("SOCCER_PROXY_UPCOMING_REFRESH_MINUTES", 30) * 60,
         last_seconds=env_int("SOCCER_PROXY_LAST_REFRESH_MINUTES", 60) * 60,
         standings_live_seconds=env_int("SOCCER_PROXY_STANDINGS_LIVE_REFRESH_MINUTES", 10) * 60,
+        team_refresh_hours=team_refresh_hours(),
     )
+
+
+def team_refresh_hours() -> int:
+    hours = env_int("SOCCER_PROXY_TEAM_SUMMARY_REFRESH_HOURS", 6)
+    if hours <= 0 or 24 % hours:
+        raise RuntimeError(f"SOCCER_PROXY_TEAM_SUMMARY_REFRESH_HOURS must divide 24 (1, 2, 3, 4, 6, 8, 12 or 24), got {hours}")
+    return hours
 
 
 def load_competitions(path: Path) -> list:
@@ -70,16 +79,30 @@ def load_aliases(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def load_team_rule(path: Path, competitions: list) -> Optional[dict]:
+    """config/teams.json: which teams /team follows. Missing file: /team is disabled."""
+    if not path.exists():
+        logger.warning(f"{path} not found, /team is disabled")
+        return None
+    rule = json.loads(path.read_text(encoding="utf-8"))
+    keys = {c["key"] for c in competitions}
+    unknown = [k for k in list(rule.get("leagues", {})) + rule.get("europeanCompetitions", []) if k not in keys]
+    if unknown:
+        raise RuntimeError(f"Unknown competition key(s) in {path}: {', '.join(unknown)}")
+    return rule
+
+
 SETTINGS = load_settings()
 COMPETITIONS = load_competitions(CONFIG_DIR / "competitions.json")
 ALIASES = load_aliases(CONFIG_DIR / "aliases.json")
+TEAM_RULE = load_team_rule(CONFIG_DIR / "teams.json", COMPETITIONS)
 
 
 async def fetch_espn(url: str) -> dict:
     return await fetch_data(url, logger, timeout=20, app_name="soccer")
 
 
-scheduler = SoccerScheduler(COMPETITIONS, ALIASES, SETTINGS, fetch_espn, logger)
+scheduler = SoccerScheduler(COMPETITIONS, ALIASES, SETTINGS, fetch_espn, logger, team_rule=TEAM_RULE)
 
 app = create_app(
     "soccer_proxy", default_requests_per_minute=60, banner_title="Soccer Service Configuration",
@@ -91,6 +114,8 @@ app = create_app(
         f"/scores: every {SETTINGS.live_seconds}s when a configured competition is live, "
         f"{SETTINGS.scores_seconds // 60} min otherwise; /upcoming: {SETTINGS.upcoming_seconds // 60} min; "
         f"/lastMatches: {SETTINGS.last_seconds // 60} min",
+        f"/team: " + (f"team schedules every {SETTINGS.team_refresh_hours} h from 00:00 ({SETTINGS.tz.key})"
+                      if TEAM_RULE else "disabled (no config/teams.json)"),
         f"ESPN requests: one at a time, {SETTINGS.request_pause_seconds:g}s pause",
     ],
     background=scheduler.run,
@@ -159,6 +184,38 @@ def day_endpoint(name: str) -> Callable:
     return endpoint
 
 
+def error_response(status: int, error: str, message: str, retry: bool = False) -> Response:
+    headers = {**COMMON_HEADERS, "Cache-Control": "no-store"}
+    if retry:
+        headers["Retry-After"] = "10"
+    return Response(json.dumps({"error": error, "message": message}).encode(), status_code=status,
+                    media_type="application/json", headers=headers)
+
+
+async def team_endpoint(request: Request):
+    """/team?team=<id|abbreviation|name|alias>&tz=<zone> (default Europe/Paris)"""
+    if TEAM_RULE is None:
+        return error_response(404, "disabled", "/team is disabled (no config/teams.json)")
+    params = request.query_params
+    wanted = (params.get("team") or "").strip()
+    if not wanted:
+        raise HTTPException(status_code=400, detail="Missing ?team= (ESPN id, abbreviation, name or alias)")
+    tz_name = params.get("tz") or "Europe/Paris"
+    try:
+        tz = ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise HTTPException(status_code=400, detail=f"Unknown time zone: {tz_name}")
+    team = scheduler.find_team(wanted)
+    if team is None:
+        if not scheduler.teams_complete:  # The list of tracked teams is still being built
+            return error_response(503, "warming_up", "tracked teams not loaded yet, retry shortly", retry=True)
+        return error_response(404, "unknown_team", f"{wanted} is not a tracked team (see config/teams.json)")
+    if team.season_games is None:
+        return error_response(503, "warming_up", f"{wanted} not loaded yet, retry shortly", retry=True)
+    return json_response(request, Payload.of(scheduler.team_summary(team, tz)), f"{wanted} summary")
+
+
+handle_request(app, logger, team_endpoint, methods=("GET",), path="/team")
 handle_request(app, logger, day_endpoint("scores"), methods=("GET",), path="/scores")
 handle_request(app, logger, day_endpoint("upcoming"), methods=("GET",), path="/upcoming")
 handle_request(app, logger, day_endpoint("last"), methods=("GET",), path="/lastMatches")

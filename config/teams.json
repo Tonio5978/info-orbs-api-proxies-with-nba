@@ -1,0 +1,5 @@
+{
+  "europeanCompetitions": ["cl", "el"],
+  "leagues": {"ligue1": 10, "epl": 10, "bundesliga": 10, "serieA": 10, "laliga": 10, "ligaPortugal": 5},
+  "extraTeams": []
+}

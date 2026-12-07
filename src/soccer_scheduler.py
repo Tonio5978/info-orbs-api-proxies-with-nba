@@ -11,6 +11,9 @@ Two more jobs fill the day scoreboards of /scores and /upcoming from ESPN's all-
 - upcoming: the day after, every `upcoming_seconds`;
 - last: the day before (ESPN's soccer day rolls over during the night), every `last_seconds`.
 Both are reloaded right away when the ESPN day changes.
+Team schedules (/team): every tracked team (config/teams.json) at fixed times, every `team_refresh_hours` hours from
+00:00 local time (00:00, 06:00, 12:00, 18:00), plus once as soon as a team becomes tracked (startup). These jobs only
+run when no other job is due, so they never delay live updates.
 Jobs run one at a time, with a pause between two ESPN requests. A failed job keeps the last valid
 data and is retried with an increasing delay.
 """
@@ -25,8 +28,10 @@ from typing import Awaitable, Callable, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 from . import soccer_espn as espn
+from . import soccer_team
 
 BASE_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer/"
+TEAM_SCHEDULE_URL = BASE_URL + "all/teams/{id}/schedule"
 STANDINGS_URL = "https://site.api.espn.com/apis/v2/sports/soccer/{code}/standings"
 
 
@@ -47,6 +52,8 @@ class Settings:
     standings_live_seconds: int = 10 * 60
     upcoming_seconds: int = 30 * 60
     last_seconds: int = 60 * 60
+    team_refresh_hours: int = 6  # Team schedules at fixed times from 00:00 local time (must divide 24)
+    team_last_games: int = 10
 
 
 @dataclass
@@ -91,6 +98,25 @@ class CompetitionState:
 
 
 @dataclass
+class TeamState:
+    """Schedule of a tracked team (flat games, see soccer_team.game_from_schedule)."""
+    id: str
+    league_key: Optional[str]
+    info: Optional[dict] = None  # ESPN 'team' block of the schedule response
+    season_games: Optional[List[dict]] = None
+    previous_games: List[dict] = field(default_factory=list)
+    updated_at: Optional[datetime] = None
+    next_at: Optional[datetime] = None
+    failures: int = 0
+    last_error: Optional[str] = None
+    last_error_at: Optional[datetime] = None
+
+    @property
+    def key(self) -> str:  # For the error logs shared with the competitions
+        return f"team {self.id}"
+
+
+@dataclass
 class DayBoard:
     """Raw ESPN events of one day of the all-competitions scoreboard."""
     name: str
@@ -113,7 +139,7 @@ class SoccerScheduler:
                  fetch_json: Callable[[str], Awaitable[dict]], logger: logging.Logger,
                  clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-                 monotonic: Callable[[], float] = time.monotonic):
+                 monotonic: Callable[[], float] = time.monotonic, team_rule: Optional[dict] = None):
         self.settings = settings
         self.aliases = aliases
         self.fetch_json = fetch_json
@@ -135,6 +161,9 @@ class SoccerScheduler:
         self._request_lock = asyncio.Lock()
         self._last_request_end: Optional[float] = None
         self.requests_made = 0
+        self.team_rule = team_rule
+        self.teams: Dict[str, TeamState] = {}  # Tracked teams by ESPN id, filled once tables and teams are loaded
+        self.teams_complete = False  # True once every source of the tracked-team rule was loaded
 
     # ── ESPN access: one request at a time, with a pause between requests ──────
 
@@ -213,6 +242,7 @@ class SoccerScheduler:
         state.teams_response = data
         state.teams_updated_at = self.clock()
         self.rebuild_teams_payloads()
+        self.update_tracked_teams()
 
     async def refresh_standings(self, state: CompetitionState):
         data = await self.request(STANDINGS_URL.format(code=state.espn_code))
@@ -221,6 +251,102 @@ class SoccerScheduler:
             raise ValueError("unexpected standings response")
         state.standings_response = data
         state.standings_updated_at = self.clock()
+        self.update_tracked_teams()
+
+    async def fetch_team_schedule(self, team_id: str, query: str = "") -> dict:
+        data = await self.request(TEAM_SCHEDULE_URL.format(id=team_id) + query)
+        if not isinstance(data, dict) or not isinstance(data.get("events"), list):
+            raise ValueError("unexpected team schedule response")
+        return data
+
+    async def refresh_team(self, team: TeamState):
+        """Played games and fixtures of the season (all competitions), plus the previous season while the
+        team has played fewer than `team_last_games` official games (start of the season)."""
+        played = await self.fetch_team_schedule(team.id)
+        fixtures = await self.fetch_team_schedule(team.id, "?fixture=true")
+        games = {}
+        for event in played["events"] + fixtures["events"]:
+            game = soccer_team.game_from_schedule(event)
+            games[game["id"]] = game
+        previous = []
+        official = [g for g in games.values() if soccer_team.is_played(g) and not soccer_team.is_friendly(g)]
+        year = (played.get("season") or {}).get("year")
+        if len(official) < self.settings.team_last_games and isinstance(year, int):
+            data = await self.fetch_team_schedule(team.id, f"?season={year - 1}")
+            previous = [soccer_team.game_from_schedule(e) for e in data["events"]]
+        team.info = played.get("team") or fixtures.get("team") or team.info
+        team.season_games, team.previous_games = list(games.values()), previous
+        team.updated_at = self.clock()
+
+    def update_tracked_teams(self):
+        """Follow the teams given by config/teams.json; a team is only dropped once every source is loaded."""
+        if not self.team_rule:
+            return
+        wanted, complete = soccer_team.tracked_teams(
+            self.team_rule,
+            {k: s.teams_response for k, s in self.competitions.items()},
+            {k: s.standings_response for k, s in self.competitions.items()})
+        now = self.clock()
+        for team_id, league_key in wanted.items():
+            if team_id in self.teams:
+                self.teams[team_id].league_key = league_key
+            else:
+                self.teams[team_id] = TeamState(team_id, league_key, next_at=now)  # Loaded as soon as possible
+        if complete:
+            for team_id in [t for t in self.teams if t not in wanted]:
+                del self.teams[team_id]
+        self.teams_complete = complete
+
+    def find_team(self, wanted: str) -> Optional[TeamState]:
+        """Tracked team by ESPN id, abbreviation, name or alias."""
+        for team in self.teams.values():
+            info = dict(self.league_team(team) or {})
+            info.update({k: v for k, v in (team.info or {}).items() if v})
+            info["id"] = team.id
+            if espn.team_matches({"team": info}, wanted, self.aliases):
+                return team
+        return None
+
+    def league_team(self, team: TeamState) -> Optional[dict]:
+        """ESPN team object of the team in its league's /teams data (has both colors)."""
+        for key in [team.league_key] + list(self.competitions):
+            state = self.competitions.get(key) if key else None
+            for info in espn.espn_teams((state.teams_response if state else None) or {}):
+                if str(info.get("id")) == team.id:
+                    return info
+        return None
+
+    def national_countries(self) -> Dict[str, str]:
+        """Country of each team from the national leagues it plays in."""
+        national = {}
+        for state in self.competitions.values():
+            if state.country and state.teams_response:
+                for team in espn.espn_teams(state.teams_response):
+                    national.setdefault(str(team.get("id")), state.country)
+        return national
+
+    def team_summary(self, team: TeamState, tz: ZoneInfo) -> dict:
+        info = {**(self.league_team(team) or {}), **{k: v for k, v in (team.info or {}).items() if v}}
+        color = lambda c: f"#{c.lstrip('#')}" if isinstance(c, str) and c else None
+        league = self.competitions.get(team.league_key) if team.league_key else None
+        identity = {
+            "id": team.id,
+            "displayName": info.get("displayName"),
+            "abbreviation": info.get("abbreviation"),
+            "color": color(info.get("color")),
+            "alternateColor": color(info.get("alternateColor")),
+            "logo": f"/soccer/logo/{team.id}.png",
+            "country": espn.team_country(team.id, league.country if league else None, self.aliases,
+                                         self.national_countries()),
+        }
+        competitions = [{"key": s.key, "espnCode": s.espn_code, "name": s.name} for s in self.competitions.values()]
+        summary = soccer_team.build_team_summary(
+            identity, team.id, team.league_key, team.season_games or [], team.previous_games,
+            {name: board.events for name, board in self.boards.items()}, competitions, self.league_keys(),
+            {k: s.standings_response for k, s in self.competitions.items()}, tz, self.clock(),
+            last_count=self.settings.team_last_games)
+        summary["updatedAt"] = team.updated_at.isoformat() if team.updated_at else None
+        return summary
 
     def team_colors(self, key: str) -> Dict[str, str]:
         """'#rrggbb' color of each team of a competition, from its /teams data."""
@@ -283,12 +409,7 @@ class SoccerScheduler:
         return any(espn.needs_live_refresh(e, now, self.settings.prematch_minutes) for e in state.events.values())
 
     def rebuild_teams_payloads(self):
-        # Country of each team from the national leagues, used for the European cups
-        national = {}
-        for state in self.competitions.values():
-            if state.country and state.teams_response:
-                for team in espn.espn_teams(state.teams_response):
-                    national.setdefault(str(team.get("id")), state.country)
+        national = self.national_countries()  # Used for the European cups
         for state in self.competitions.values():
             if state.teams_response:
                 state.teams = Payload.of(espn.build_teams_payload(
@@ -308,11 +429,17 @@ class SoccerScheduler:
         jobs.append((self.boards["upcoming"].next_at, 4, 0, "upcoming", self.boards["upcoming"]))
         jobs.append((self.boards["last"].next_at, 4, 1, "last", self.boards["last"]))
         due, _, _, kind, state = min(jobs, key=lambda j: j[:3])
-        return due, kind, state
+        # Team schedules: only when nothing else is due (all teams share the same refresh times)
+        team = min(self.teams.values(), key=lambda t: t.next_at, default=None)
+        if team is None or due <= self.clock() or due <= team.next_at:
+            return due, kind, state
+        return team.next_at, "team", team
 
     async def run_job(self, kind: str, state):
         if kind in ("scores", "upcoming", "last"):
             return await self.run_board_job(kind, state)
+        if kind == "team":
+            return await self.run_team_job(state)
         s = self.settings
         try:
             if kind == "full":
@@ -379,6 +506,22 @@ class SoccerScheduler:
             board.next_at = now + timedelta(seconds=delay)
             self.logger.error(f"{kind} refresh failed ({board.last_error}), retry in {delay:.0f}s")
 
+    async def run_team_job(self, team: TeamState):
+        s = self.settings
+        try:
+            await self.refresh_team(team)
+            team.failures = 0
+            team.next_at = soccer_team.next_slot(self.clock(), s.tz, s.team_refresh_hours)
+        except Exception as e:  # Keep the last schedule, retry before the next fixed time if possible
+            now = self.clock()
+            team.failures += 1
+            team.last_error = f"team: {type(e).__name__}: {getattr(e, 'detail', e)}"
+            team.last_error_at = now
+            retry = now + timedelta(seconds=backoff(team.failures, s.retry_base_seconds, s.retry_max_seconds))
+            team.next_at = min(retry, soccer_team.next_slot(now, s.tz, s.team_refresh_hours))
+            self.logger.error(f"team {team.id} refresh failed ({team.last_error}), "
+                              f"retry in {(team.next_at - now).total_seconds():.0f}s")
+
     async def step(self, max_wait: float = 1.0):
         """Run the next job if it's due, otherwise wait (at most `max_wait` seconds)."""
         due, kind, state = self.next_job()
@@ -432,13 +575,26 @@ class SoccerScheduler:
             }
             for name, board in self.boards.items()
         }
+        teams = None
+        if self.team_rule:
+            next_team = min((t.next_at for t in self.teams.values()), default=None)
+            failing = {t.id: t.last_error for t in self.teams.values() if t.failures}
+            teams = {
+                "tracked": len(self.teams),
+                "ready": sum(1 for t in self.teams.values() if t.season_games is not None),
+                "listComplete": self.teams_complete,
+                "nextRefresh": iso(next_team),
+                "errors": failing or None,
+            }
         ready = all(c["matchesReady"] and c["teamsReady"] and c["standingsReady"] is not False
                     for c in competitions.values()) and all(
-            b["ready"] for b in boards.values())
+            b["ready"] for b in boards.values()) and (
+            teams is None or (teams["listComplete"] and teams["ready"] == teams["tracked"]))
         started = any(c["matchesReady"] for c in competitions.values())
         return {
             "status": "ok" if ready else ("degraded" if started else "starting"),
             "espnRequests": self.requests_made,
             "competitions": competitions,
             "dayScoreboards": boards,
+            "teams": teams,
         }

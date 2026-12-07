@@ -16,6 +16,7 @@ Pour chaque compétition de `config/competitions.json` (clé `{cle}`) :
 | `GET /soccer/scores` | Tous les matchs de la journée ESPN en cours, toutes compétitions configurées (terminés, en direct, à venir) |
 | `GET /soccer/upcoming` | Les matchs du lendemain |
 | `GET /soccer/lastMatches` | Les matchs de la veille (résultats de la journée précédente) |
+| `GET /soccer/team?team=psg` | Résumé d'une équipe toutes compétitions : classements, forme, direct, 10 derniers et 5 prochains matchs |
 | `GET /soccer/health` | État du cache par compétition et des trois journées (veille, jour, lendemain) |
 
 Clés livrées (les mêmes que l'API d'origine, plus `bundesliga`, `ligaPortugal`, `saudiProLeague`, les coupes
@@ -180,6 +181,76 @@ curl -s "http://localhost/soccer/eplStandings?team=arsenal"
 - `groups` : un groupe pour un championnat, la phase de ligue pour les coupes européennes, **aucun pour la Coupe de
   France** (coupe à élimination directe, ESPN ne publie pas de classement).
 
+## Résumé par équipe (`/soccer/team`)
+
+`GET /soccer/team?team=psg` : une équipe toutes compétitions confondues (championnat, coupes d'Europe, coupe
+nationale, Supercoupe…), comme `/nbadata/proxy` pour la NBA. `?team=` accepte l'identifiant ESPN, l'abréviation,
+le nom (avec ou sans accents) ou un alias de `config/aliases.json` ; `?tz=` choisit le fuseau des dates et heures
+(défaut `Europe/Paris`, format 24 h).
+
+```json
+{
+  "team": {"id": "160", "displayName": "Paris Saint-Germain", "abbreviation": "PSG", "color": "#011f68",
+           "alternateColor": "#ffffff", "logo": "/soccer/logo/160.png", "country": "france"},
+  "competitions": [
+    {"competition": "ligue1", "competitionName": "Ligue 1", "rank": 1, "points": 32, "played": 13, "wins": 10,
+     "draws": 2, "losses": 1, "goalDifference": 21, "zone": {"description": "Champions League", "color": "#81D6AC"}},
+    {"competition": "coupeDeFrance", "competitionName": "Coupe de France", "rank": null},
+    {"competition": "cl", "competitionName": "UEFA Champions League", "rank": 3, "...": "..."},
+    {"competition": null, "competitionName": "FIFA Intercontinental Cup", "rank": null}
+  ],
+  "form": "WWDWW",
+  "lastTen": "9-1-0",
+  "liveGame": null,
+  "lastGame": {"date": "04/12", "day": "Fri", "time": "20:45", "competition": "ligue1", "competitionName": "Ligue 1",
+               "opponent": "TOU", "opponentName": "Toulouse", "location": "Away", "score": "2-0", "result": "Won"},
+  "lastGames": ["… 10 derniers matchs, même format, du plus récent au plus ancien"],
+  "nextGame": {"date": "08/12", "day": "Tue", "time": "21:00", "competition": "cl",
+               "competitionName": "UEFA Champions League", "opponent": "AVL", "opponentName": "Aston Villa",
+               "location": "Away", "venue": "Villa Park", "tvBroadcast": "Paramount+"},
+  "nextGames": ["… 5 prochains matchs, même format"],
+  "updatedAt": "2026-12-07T12:00:03+01:00"
+}
+```
+
+- **Matchs amicaux exclus** partout. Les compétitions non configurées (Supercoupes, Coupe intercontinentale…) sont
+  gardées avec `competition: null` et le nom ESPN.
+- `competitions` : le championnat de l'équipe d'abord, puis les compétitions configurées, puis les autres ; la
+  position au classement si la compétition en a un (`rank: null` sinon : coupe, Supercoupe).
+- `result` : `Won` / `Draw` / `Lost` ; après une séance de tirs au but, le vainqueur de la séance a gagné et le
+  score l'indique : `"1-1 (4-3 tab)"`. `score` donne toujours les buts de l'équipe en premier.
+- `form` : résultats des 5 derniers matchs, du plus récent au plus ancien (`W`, `D`, `L`) ; `lastTen` :
+  victoires-nuls-défaites sur les 10 derniers.
+- Début de saison : tant que l'équipe a joué moins de 10 matchs officiels, `lastGames` est complété avec la fin de
+  la saison précédente (`competitions` ne montre que la saison en cours).
+- `liveGame` : le match en cours de l'équipe, au format de `/soccer/scores` (score, minute, buts, cartons), mis à
+  jour toutes les 20 s ; `null` sinon. Un match qui vient de finir apparaît aussitôt dans `lastGame`, `form` et
+  `lastGames` (repris de `/scores`), sans attendre le rechargement du calendrier.
+- Adversaire pas encore connu (tour suivant d'une coupe) : `"TBD"`. `tvBroadcast` vient d'ESPN (diffuseurs
+  américains, souvent `null`).
+- Erreurs : `400` sans `?team=` ou avec un fuseau inconnu ; `404` (`unknown_team`) pour une équipe non suivie ;
+  `503` + `Retry-After` tant que la liste ou l'équipe n'est pas encore chargée (quelques minutes après le
+  démarrage).
+
+**Équipes suivies** — `config/teams.json` :
+```json
+{
+  "europeanCompetitions": ["cl", "el"],
+  "leagues": {"ligue1": 10, "epl": 10, "bundesliga": 10, "serieA": 10, "laliga": 10, "ligaPortugal": 5},
+  "extraTeams": []
+}
+```
+Sont suivies : les équipes de ces championnats engagées dans une des compétitions de `europeanCompetitions`, plus
+les N premiers de chaque championnat, plus les identifiants ESPN de `extraTeams` (ex. `["179"]` pour Toulouse).
+Environ 60 équipes. La liste est recalculée à chaque mise à jour des classements et des équipes : une équipe
+qui entre dans le top N est ajoutée, une équipe qui en sort est retirée. Sans ce fichier, `/team` répond `404`.
+
+**Rafraîchissement** : le calendrier de chaque équipe (`soccer/all/teams/{id}/schedule`, matchs joués, et
+`?fixture=true`, matchs à venir ; plus `?season=` de l'an passé en début de saison) est rechargé **à heures fixes,
+toutes les 6 h à partir de 00:00** (00:00, 06:00, 12:00, 18:00, fuseau `SOCCER_PROXY_TZ`), et une fois dès qu'une
+équipe entre dans la liste (démarrage : ~5 min pour toutes). Ces appels passent après tous les autres : ils ne
+retardent jamais le direct. En cas d'erreur, nouvel essai après 30 s, 1 min… sans dépasser le créneau suivant.
+
 ## Configuration
 
 **`config/competitions.json`** — une entrée par compétition (une clé = les routes `…UpcomingMatches`, `…Teams` et
@@ -190,6 +261,8 @@ curl -s "http://localhost/soccer/eplStandings?team=arsenal"
 `key` : lettres et chiffres, commence par une lettre. `country: null` pour une compétition internationale.
 `"standings": false` pour une coupe à élimination directe : pas de route `/{cle}Standings` (404) et pas d'appel
 ESPN pour un classement qui n'existe pas (dans `/soccer/health`, `standingsReady` vaut alors `null`).
+
+**`config/teams.json`** — équipes suivies par `/soccer/team` (voir [Résumé par équipe](#résumé-par-équipe-soccerteam)).
 
 **`config/aliases.json`** — par identifiant d'équipe ESPN (visible dans `/…Teams`) :
 ```json
@@ -222,8 +295,9 @@ Le dossier `config/` est monté en lecture seule dans le conteneur (`docker-comp
 | `SOCCER_PROXY_UPCOMING_REFRESH_MINUTES` | `30` | `/upcoming` |
 | `SOCCER_PROXY_LAST_REFRESH_MINUTES` | `60` | `/lastMatches` (matchs de la veille) |
 | `SOCCER_PROXY_STANDINGS_LIVE_REFRESH_MINUTES` | `10` | Classements pendant les matchs de la compétition (sinon 120 min) |
+| `SOCCER_PROXY_TEAM_SUMMARY_REFRESH_HOURS` | `6` | Calendriers des équipes de `/team`, à heures fixes depuis 00:00 (diviseur de 24) |
 | `SOCCER_PROXY_REQUESTS_PER_MINUTE` | `60` | Limite par IP et par route |
-| `SOCCER_PROXY_CONFIG_DIR` | `/app/config` | Dossier de `competitions.json` et `aliases.json` |
+| `SOCCER_PROXY_CONFIG_DIR` | `/app/config` | Dossier de `competitions.json`, `aliases.json` et `teams.json` |
 
 ## Fonctionnement
 
@@ -303,5 +377,5 @@ python -m unittest discover -s tests -t .
 Les tests tournent sur des réponses ESPN réelles enregistrées dans `tests/fixtures/soccer/` (aucun appel réseau) :
 projection (champs exacts, `period` absent si programmé, couleurs sans `#`, scores en chaîne, détails des buts et
 cartons), fenêtre de dates (fins de mois, changement d'année, fuseau), équipes (alias, pays), planificateur (cadence
-live / normale, rafraîchissement du seul jour en direct, conservation des données et délais croissants en cas
+live / normale, rafraîchissement du seul jour en direct, équipes suivies et créneaux fixes de `/team`, conservation des données et délais croissants en cas
 d'erreur, un appel à la fois avec pause) et routes (en-têtes, `ETag`/`304`, `503` au démarrage).

@@ -60,6 +60,8 @@ This repository contains API proxies for the [InfoOrbs project](https://github.c
   - Per competition: `/soccer/{key}UpcomingMatches` (J-1 to J+14), `/soccer/{key}Teams`, `/soccer/{key}Standings`
   - All competitions: `/soccer/scores` (today, with goals and cards), `/soccer/lastMatches` (yesterday),
     `/soccer/upcoming` (tomorrow)
+  - Per team: `/soccer/team?team=psg` (all competitions: table positions, form, live game, last 10 and next 5
+    games; tracked teams set in `config/teams.json`)
   - Competitions in `config/competitions.json`: French, English, Spanish, Italian, German, Portuguese and Saudi
     leagues, national cups, UEFA club competitions, Nations League, Euro and its qualifiers, World Cup and its
     UEFA qualifiers
