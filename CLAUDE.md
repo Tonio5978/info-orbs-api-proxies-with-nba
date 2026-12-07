@@ -63,12 +63,14 @@ The NBA proxy aggregates ESPN API data into a single response per team containin
 - `lastGame` — most recent completed game
 - `nextGame` — upcoming scheduled game
 - `liveGame` — live game data from scoreboard (only present if team is currently playing)
+- `nextGames` — the next 5 games (date, day, time in `?tz=`, opponent, Home/Away, gameId); `lastGames` — the last 10 results (date, opponent, Home/Away, score team-first, Won/Lost); both from the regular-season schedule already fetched for `lastGame`/`nextGame`
+- `standings.lastTen` comes from the league standings board (ESPN team record has no last-10)
 
 Two more routes summarize whole days from the ESPN scoreboard, as `{date, count, games: [{gameId, status (pre/in/post), startTime, home/away: {abbreviation, displayName, score, color (#rrggbb)}}]}` — live games (`in`) add `period`, `clock` (time remaining in the period), `detail` (ESPN shortDetail, e.g. Halftime) and `lastPlay` (ESPN `competitions[0].situation.lastPlay.text`, null if absent): `GET /nbadata/scores` (current ESPN scoreboard day, which rolls over around midday ET) and `GET /nbadata/upcoming` (the following day). Both are served from `src/nba_scheduler.py`, a background scheduler like the soccer one (clients never call ESPN for them): every 10 s while a game is live or within 10 min of tip-off (late tip-offs tracked 3 h), else 30 min, always woken 10 min before the next tip-off of today's or tomorrow's board. `/proxy` caches team data (details, schedule) on demand but builds `liveGame` per request from the scheduler's board. Both accept `?team=` and `?tz=` (start times). Each route registered with `handle_request` gets its own rate-limit counter.
 
 Final games (`post`) of `/nbadata/scores` get `topScorers` per team (5 best scorers with minutes, points, FG/3PT/FT made-attempted, assists, rebounds, offensive rebounds, blocks, +/-), from the ESPN game summary (`summary?event=<gameId>`) fetched by the scheduler with the scores refresh (`top_scorers()` in `nba_scheduler.py`, refreshed every 30 min, null until loaded).
 
-`GET /nbadata/standings` (`?conference=`, `?team=`): ESPN `site.web.api.espn.com/apis/v2/sports/basketball/nba/standings`, a third scheduler board (30 min, 5 min during games); ESPN doesn't sort entries, the proxy sorts by `playoffSeed`; colors from `nba_teams.json`.
+`GET /nbadata/standings` (`?conference=`, `?team=`): ESPN `site.web.api.espn.com/apis/v2/sports/basketball/nba/standings`, a third scheduler board (30 min, 5 min during games); ESPN doesn't sort entries, the proxy sorts by `playoffSeed`; colors from `nba_teams.json`; `lastTen` from ESPN's "Last Ten Games" stat (null before the season).
 
 Team lookup uses `src/nba_teams.json` (loaded at startup), supporting team ID, full name, or any alias. Debug endpoint: `GET /nbadata/debug/teams`.
 

@@ -99,7 +99,8 @@ NBADATA_PROXY_REQUESTS_PER_MINUTE=15
     "wins": 35,
     "losses": 18,
     "conferenceRank": "3rd",
-    "divisionRank": "1st"
+    "divisionRank": "1st",
+    "lastTen": "7-3"
   },
   "lastGame": {
     "opponent": "GSW",
@@ -113,9 +114,17 @@ NBADATA_PROXY_REQUESTS_PER_MINUTE=15
     "opponent": "PHX",
     "date": "Feb 12",
     "gameTime": "9:00 PM"
-  }
+  },
+  "nextGames": [
+    {"date": "Dec 10", "day": "Thu", "gameTime": "10:00 PM", "opponent": "UTAH", "location": "Home"}
+  ],
+  "lastGames": [
+    {"date": "Dec 6", "opponent": "OKC", "location": "Away", "score": "117-113", "result": "Won"}
+  ]
 }
 ```
+
+`nextGames` contient les 5 prochains matchs et `lastGames` les 10 derniers résultats (voir `README-NBA.md`).
 
 ---
 

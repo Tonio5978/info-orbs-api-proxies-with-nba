@@ -9,7 +9,7 @@ from .common import (setup_logger, create_app, fetch_data, check_force_refresh, 
                      TTLCache, make_cache_key, get_or_fetch, gather_or_raise, proxy_info)
 from .sports_common import (load_teams, build_team_lookup, resolve_team, parse_colors, format_ordinal, get_display_tz,
                             parse_utc_date, format_game_date, get_day_of_week, format_game_time, get_status_type,
-                            find_last_game, find_next_game, split_competitors, get_score_value, get_primary_logo,
+                            find_last_game, find_next_game, find_last_games, find_next_games, split_competitors, get_score_value, get_primary_logo,
                             get_broadcast_name)
 from .nba_scheduler import NbaScoreboardScheduler, needs_live_refresh
 
@@ -81,6 +81,8 @@ def transform_data(data: dict, cached: bool = False) -> dict:
         "standings": data.get("standings", {}),
         "lastGame": data.get("lastGame", {}),
         "nextGame": data.get("nextGame", {}),
+        "nextGames": data.get("nextGames", []),
+        "lastGames": data.get("lastGames", []),
         "liveGame": data.get("liveGame", {}),
         "proxy-info": proxy_info(cached)
     }
@@ -154,7 +156,7 @@ def build_standings(team_id: str, team_data: dict) -> dict:
         "gamesBehind": stats.get("gamesBehind", "N/A"),
         "homeRecord": records.get("home", {}).get("summary", "N/A"),  # → "19-15"
         "awayRecord": records.get("road", {}).get("summary", "N/A"),  # → "15-23"
-        "lastTen": stats.get("Last10", "N/A"),
+        "lastTen": standings_last_ten(team_id),  # The team record has no last-10; the league standings do
         "streak": stats.get("streak", "N/A"),
         "pointsFor": stats.get("pointsFor", "N/A"),
         "pointsAgainst": stats.get("pointsAgainst", "N/A"),
@@ -212,6 +214,49 @@ def build_live_game(scoreboard_events: list, team_id: str) -> dict:
     }
 
 
+def build_upcoming_entry(event: dict, team_id: str, tz) -> dict:
+    """One of the next games: date, time, opponent and home/away."""
+    sides = split_competitors(event, team_id)
+    if not sides:
+        return {}
+    _, is_home, _, opp = sides
+    opponent = opp.get("team", {})
+    return {
+        "date": format_game_date(event["date"], tz),
+        "day": get_day_of_week(event["date"], tz),
+        "gameTime": format_game_time(event["date"], tz),
+        "opponent": opponent.get("abbreviation", opponent.get("shortDisplayName", "N/A")),
+        "opponentFullName": opponent.get("displayName", "N/A"),
+        "location": "Home" if is_home else "Away",
+        "gameId": event.get("id", "N/A"),
+    }
+
+
+def build_result_entry(event: dict, team_id: str, tz) -> dict:
+    """One of the last results: date, opponent, home/away, score (team's points first) and result."""
+    sides = split_competitors(event, team_id)
+    if not sides:
+        return {}
+    _, is_home, me, opp = sides
+    opponent = opp.get("team", {})
+    return {
+        "date": format_game_date(event["date"], tz),
+        "opponent": opponent.get("abbreviation", opponent.get("shortDisplayName", "N/A")),
+        "location": "Home" if is_home else "Away",
+        "score": f"{get_score_value(me)}-{get_score_value(opp)}",
+        "result": "Won" if me.get("winner") else "Lost",
+    }
+
+
+def standings_last_ten(team_id: str) -> str:
+    """Record over the last 10 games ('7-3') from the league standings kept by the scheduler."""
+    for child in (scheduler.boards["standings"].data or {}).get("children", []):
+        for entry in child.get("standings", {}).get("entries", []):
+            if str(entry.get("team", {}).get("id")) == str(team_id):
+                return standing_stats(entry).get("Last Ten Games", {}).get("displayValue") or "N/A"
+    return "N/A"
+
+
 def build_next_game(event: dict, team_id: str, tz) -> dict:
     sides = split_competitors(event, team_id)
     if not sides:
@@ -259,6 +304,8 @@ async def proxy_endpoint(request: Request):
             "standings": build_standings(team_id, team_data),
             "lastGame": build_last_game(find_last_game(games, now), team_id, tz),
             "nextGame": build_next_game(next_game, team_id, tz),
+            "nextGames": [g for g in (build_upcoming_entry(e, team_id, tz) for e in find_next_games(games, now, 5)) if g],
+            "lastGames": [g for g in (build_result_entry(e, team_id, tz) for e in find_last_games(games, now, 10)) if g],
         }
 
     def ttl_for(result: dict):
@@ -377,6 +424,7 @@ def build_standings_response(data: dict, conference: Optional[str] = None, team_
                 "home": text("Home"),
                 "road": text("Road"),
                 "vsConference": text("vs. Conf."),
+                "lastTen": text("Last Ten Games"),  # e.g. '4-6' (absent before the season starts)
                 "pointsFor": text("avgPointsFor"),
                 "pointsAgainst": text("avgPointsAgainst"),
             })

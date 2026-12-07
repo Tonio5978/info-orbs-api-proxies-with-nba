@@ -147,11 +147,19 @@ def find_last_game(events: List[dict], now: datetime) -> Optional[dict]:
 
 def find_next_game(events: List[dict], now: datetime) -> Optional[dict]:
     """First game scheduled from now on that isn't completed."""
-    return next(
-        (e for e in sorted(events, key=lambda x: x["date"])
-         if parse_utc_date(e["date"]) >= now and not is_completed(e)),
-        None
-    )
+    return next(iter(find_next_games(events, now, 1)), None)
+
+
+def find_last_games(events: List[dict], now: datetime, count: int) -> List[dict]:
+    """The `count` most recent completed games before now, most recent first."""
+    return [e for e in sorted(events, key=lambda x: x["date"], reverse=True)
+            if parse_utc_date(e["date"]) < now and is_completed(e)][:count]
+
+
+def find_next_games(events: List[dict], now: datetime, count: int) -> List[dict]:
+    """The next `count` games scheduled from now on that aren't completed, soonest first."""
+    return [e for e in sorted(events, key=lambda x: x["date"])
+            if parse_utc_date(e["date"]) >= now and not is_completed(e)][:count]
 
 
 def split_competitors(event: dict, team_id: str) -> Optional[Tuple[dict, bool, dict, dict]]:

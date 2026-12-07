@@ -85,6 +85,14 @@ GET http://localhost/nbadata/proxy?teamName=LAL&tz=Europe/Paris   # dates/heures
     "tvBroadcast": "ESPN",
     "gameId": "401810650"
   },
+  "nextGames": [
+    {"date": "Dec 10", "day": "Thu", "gameTime": "10:00 PM", "opponent": "UTAH", "opponentFullName": "Utah Jazz", "location": "Home", "gameId": "401937115"},
+    {"date": "Dec 14", "day": "Mon", "gameTime": "10:00 PM", "opponent": "NO", "opponentFullName": "New Orleans Pelicans", "location": "Home", "gameId": "401910114"}
+  ],
+  "lastGames": [
+    {"date": "Dec 6", "opponent": "OKC", "location": "Away", "score": "117-113", "result": "Won"},
+    {"date": "Nov 30", "opponent": "HOU", "location": "Away", "score": "105-110", "result": "Lost"}
+  ],
   "proxy-info": {
     "cachedResponse": false,
     "status_code": 200,
@@ -92,6 +100,15 @@ GET http://localhost/nbadata/proxy?teamName=LAL&tz=Europe/Paris   # dates/heures
   }
 }
 ```
+
+- `standings.lastTen` : bilan sur les 10 derniers matchs (`"7-3"`), repris du classement de la ligue
+  (`/nbadata/standings`) ; `"N/A"` tant que le classement n'est pas chargé ou avant le début de la saison.
+- `nextGames` : les **5 prochains matchs** (date, jour, heure, adversaire, domicile/extérieur), du plus proche au plus
+  lointain ; `lastGames` : les **10 derniers résultats** (date, adversaire, domicile/extérieur, score avec les points de
+  l'équipe en premier, `Won`/`Lost`), du plus récent au plus ancien. Moins d'éléments en début ou fin de saison.
+- Dates et heures dans le fuseau `?tz=` (défaut `America/New_York` ; `?tz=Europe/Paris` donne par exemple `Dec 11`,
+  `4:00 AM` pour un match du 10 au soir). Mêmes données que `lastGame`/`nextGame`, issues du calendrier de la saison
+  régulière (les matchs de playoffs n'y figurent pas).
 
 ---
 
@@ -220,12 +237,14 @@ GET http://localhost/nbadata/standings?team=LAL            # une équipe (id, no
 {"season": "2027", "conferences": [{"name": "Eastern Conference", "abbreviation": "East", "teams": [
   {"rank": 1, "teamId": "8", "abbreviation": "DET", "name": "Detroit Pistons", "color": "#C8102E", "wins": 60, "losses": 22,
    "winPercent": ".732", "gamesBehind": "-", "streak": "W3", "home": "33-8", "road": "27-14", "vsConference": "38-14",
-   "pointsFor": "117.2", "pointsAgainst": "108.9"}]}], "proxy-info": {...}}
+   "lastTen": "8-2", "pointsFor": "117.2", "pointsAgainst": "108.9"}]}], "proxy-info": {...}}
 ```
 - Source : `site.web.api.espn.com/apis/v2/sports/basketball/nba/standings`, rechargé en tâche de fond toutes les
   30 min, toutes les 5 min pendant les matchs (`NBADATA_PROXY_STANDINGS_LIVE_REFRESH_MINUTES`).
 - `rank` = tête de série (`playoffSeed`) ; ESPN ne trie pas les équipes, le proxy les trie par `rank`.
 - `color` vient de `nba_teams.json` (le classement ESPN n'a pas de couleurs).
+- `lastTen` : bilan sur les 10 derniers matchs (`"8-2"`, « Last Ten Games » d'ESPN) ; `null` avant le début de la
+  saison.
 - Avant le début de la saison régulière, ESPN donne la nouvelle saison avec tous les bilans à 0-0 et toutes les têtes
   de série à 1 : les équipes sont alors listées par ordre alphabétique.
 

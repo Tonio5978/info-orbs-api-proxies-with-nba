@@ -19,7 +19,7 @@ class NbaStandingsTest(unittest.TestCase):
         self.assertEqual([t["rank"] for t in east["teams"]], list(range(1, 16)))  # ESPN order is not by seed
         self.assertEqual((east["teams"][0]["abbreviation"], east["teams"][0]["wins"], east["teams"][0]["losses"]), ("DET", 60, 22))
         self.assertEqual(list(east["teams"][0]), ["rank", "teamId", "abbreviation", "name", "color", "wins", "losses",
-                                                  "winPercent", "gamesBehind", "streak", "home", "road", "vsConference",
+                                                  "winPercent", "gamesBehind", "streak", "home", "road", "vsConference", "lastTen",
                                                   "pointsFor", "pointsAgainst"])
         for t in east["teams"] + west["teams"]:
             self.assertRegex(t["color"], r"^#[0-9A-Fa-f]{6}$")
